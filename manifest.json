@@ -1,0 +1,20 @@
+{
+  "$comment": "Hub app manifest (contract v1). The hub reads this to start the backend and show the UI. {token} is a fresh random session token (at least 16 characters); {origin} is the hub's own loopback origin, the only one allowed to call or frame the app.",
+  "manifestVersion": 1,
+  "id": "finigan",
+  "name": "Finigan",
+  "description": "Bank statements in, spending sorted: budgets, cash flow, a forecast and money set aside for trips.",
+  "icon": "wallet",
+  "backend": {
+    "kind": "python-uv",
+    "project": ".",
+    "command": ["uv", "run", "finigan-api", "--port", "{port}"],
+    "env": { "HUB_TOKEN": "{token}", "HUB_ORIGIN": "{origin}" },
+    "health": "/health",
+    "startupTimeoutSeconds": 30
+  },
+  "ui": {
+    "module": { "package": "@hub/finigan-ui", "path": "ui/dist-module/finigan-ui.js", "css": "ui/dist-module/finigan-ui.css", "export": "FiniganModule" },
+    "iframe": { "path": "/#token={token}" }
+  }
+}
