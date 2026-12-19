@@ -7,6 +7,7 @@ reports whether they are set, never their values.
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -38,3 +39,10 @@ def anthropic_key() -> str | None:
 
 def ollama_host() -> str:
     return (os.environ.get("OLLAMA_HOST") or "http://127.0.0.1:11434").rstrip("/")
+
+
+def hub_claude_model() -> str | None:
+    """The Claude model MyHub gave this module (HUB_CLAUDE_MODEL), when it started Finigan with one.
+    It takes the place of the Claude model settings (advice, PDF reading, categorising); Ollama is unaffected."""
+    m = (os.environ.get("HUB_CLAUDE_MODEL") or "").strip()
+    return m if re.fullmatch(r"[A-Za-z0-9._:-]{1,100}", m) else None

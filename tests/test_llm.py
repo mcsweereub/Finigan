@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import subprocess
 
-from finigan import advice, llm
+from finigan import advice, llm, settings
 from finigan.ingest import import_statement
 
 
@@ -59,6 +59,16 @@ def test_advice_summary_has_no_account_details(demo_store):
     assert "Demo current account" not in text and "Netflix" not in text
     assert "Typical month" in text and "Goals" in text
     assert "Netflix" in advice.summary(demo_store, include_merchants=True)
+
+
+def test_hub_claude_model_overrides_claude_settings(demo_store, monkeypatch):
+    seen = {}
+    monkeypatch.setattr(llm, "claude_cli_message", lambda system, prompt, model: seen.setdefault("model", model) and "ok")
+    monkeypatch.setenv("HUB_CLAUDE_MODEL", "claude-haiku-5-5")
+    r = advice.ask(demo_store, "How am I doing?", backend="claude_cli", model="sonnet")
+    assert seen["model"] == "claude-haiku-5-5" and r["model"] == "claude-haiku-5-5"
+    monkeypatch.setenv("HUB_CLAUDE_MODEL", "bad model; rm -rf")  # not a model id: ignored
+    assert settings.hub_claude_model() is None
 
 
 def test_copy_backend_returns_prompt(demo_store):

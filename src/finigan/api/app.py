@@ -276,7 +276,8 @@ def create_app(store: Store, *, token: str, origins: list[str] | None = None, do
 
     @app.get("/api/settings")
     def get_settings() -> dict[str, Any]:
-        return {"settings": store.settings(), "defaults": SETTINGS_DEFAULTS}
+        # hub_claude_model: the Claude model MyHub gave Finigan, which overrides the Claude model settings.
+        return {"settings": store.settings(), "defaults": SETTINGS_DEFAULTS, "hub_claude_model": settings.hub_claude_model()}
 
     @app.put("/api/settings")
     def put_settings(body: SettingsIn) -> dict[str, Any]:
@@ -386,7 +387,8 @@ def create_app(store: Store, *, token: str, origins: list[str] | None = None, do
         except ValueError as e:
             raise HTTPException(422, "data_b64 isn't base64") from e
         try:
-            return {"job": pdf_jobs.start(body.filename, content, body.model or store.settings()["advice_model"])}
+            model = settings.hub_claude_model() or body.model or store.settings()["advice_model"]
+            return {"job": pdf_jobs.start(body.filename, content, model)}
         except pdf.PdfError as e:
             raise HTTPException(409, str(e)) from e
 

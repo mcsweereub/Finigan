@@ -11,7 +11,7 @@ from __future__ import annotations
 from contextvars import ContextVar
 from typing import Any
 
-from . import analytics, forecast, llm
+from . import analytics, forecast, llm, settings
 from .recurring import detect
 from .store import Store, now
 
@@ -109,6 +109,8 @@ def ask(store: Store, question: str, *, backend: str | None = None, model: str |
     s = store.settings()
     backend = backend or s["advice_backend"]
     model = model or s["advice_model"]
+    if (hub := settings.hub_claude_model()) and backend in ("claude_cli", "anthropic"):
+        model = hub  # the model MyHub gave Finigan
     prompt = build_prompt(store, question, include_merchants=include_merchants)
     if backend == "copy":
         return {"backend": "copy", "prompt": f"{SYSTEM}\n\n{prompt}", "answer": None}

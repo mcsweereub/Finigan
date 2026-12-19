@@ -21,6 +21,7 @@ import sys
 import threading
 import time
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -183,12 +184,39 @@ def _claude_cli(system: str, user: str, *, model: str, timeout: float, cli: str 
         data = json.loads(out.splitlines()[-1] if out else "{}")
     except json.JSONDecodeError:
         data = {}
+    report_hub_usage(data, model, "pdf" if tools else "advice")
     if proc.returncode != 0 or data.get("is_error"):
         detail = str(data.get("result") or (proc.stderr or "").strip()[:300] or f"exit code {proc.returncode}")
         if re.search(r"log(?:ged)? ?in|auth|sign(?:ed)? ?in", detail, re.I):
             detail += " Open Claude Code once and sign in with your Claude account."
         raise LLMError(f"Claude Code failed: {detail}")
     return data
+
+
+def report_hub_usage(data: Any, model: str, feature: str) -> None:
+    """Note one Claude Code call in the file MyHub names in HUB_USAGE_FILE, for its usage meter.
+    Token counts and cost only: never the prompt, the answer or any of your data."""
+    path = os.environ.get("HUB_USAGE_FILE")
+    if not path or not isinstance(data, dict) or not isinstance(data.get("usage"), dict):
+        return
+    u = data["usage"]
+
+    def n(key: str) -> int:
+        try:
+            return max(0, int(u.get(key) or 0))
+        except (TypeError, ValueError):
+            return 0
+
+    cost = data.get("total_cost_usd")
+    line = {"at": datetime.now(UTC).isoformat(), "model": model, "feature": feature,
+            "input_tokens": n("input_tokens"), "output_tokens": n("output_tokens"),
+            "cache_read_tokens": n("cache_read_input_tokens"), "cache_write_tokens": n("cache_creation_input_tokens"),
+            "cost_usd": cost if isinstance(cost, (int, float)) else None}
+    try:
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(line) + "\n")
+    except OSError:
+        pass
 
 
 # -- categorising -------------------------------------------------------------------------------
@@ -262,7 +290,7 @@ def categorise_with_llm(store: Store, *, progress=None, chat=None, batch: int = 
     cats = [c for c in store.categories()]
     names = [c["name"] for c in cats]
     by_name = {c["name"].lower(): c for c in cats}
-    model = s["ollama_model"] if backend == "ollama" else s["anthropic_model"]
+    model = s["ollama_model"] if backend == "ollama" else (settings.hub_claude_model() or s["anthropic_model"])
     if chat is None:
         if backend == "ollama":
             chat = lambda sys_, user, schema: ollama_chat(model, sys_, user, schema=schema)  # noqa: E731
