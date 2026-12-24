@@ -46,7 +46,7 @@ src/finigan/
   api/app.py      FastAPI; api/serve.py = `finigan-api --port N` (what the hub starts)
   desktop.py      `finigan-gui`: API on a free port + token, native pywebview window
   cli.py          `finigan-import`: import statement files from the command line
-  hubcontract.py  backend contract helper (copy of TheInformantGUI's; moves to hub-kit later)
+  hubcontract.py  backend contract helper (copy of Orpheus's shared/hubcontract.py)
 ui/               React + Vite: dist/ (standalone) and dist-module/ (hub module, React external)
   src/charts/     the chart kit: LineChart, ColumnChart, RankedBars, MeterList, SegmentedBar,
                   CalendarHeatmap, Sankey, StatTile/Sparkline, ChartCard (with a table view)
@@ -241,8 +241,8 @@ the forecast horizon, how many months count as "typical", and the low-balance wa
 
 ## Hub contract (v1)
 
-This is the same contract as TheInformantGUI (`hubcontract.py` is a verbatim copy of its
-`hub/contract.py`). The backend:
+This is the same contract as TheInformantGUI (`hubcontract.py` is a copy of
+Orpheus's `shared/hubcontract.py`). The backend:
 - listens on `127.0.0.1:{port}` and answers `GET /health` without a token;
 - requires the session token on everything else, as the `X-Hub-Token` header only (never `?token=`).
   It's never optional: `finigan-api` started by hand without `HUB_TOKEN` makes one and prints a link;

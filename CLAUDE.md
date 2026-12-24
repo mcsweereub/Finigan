@@ -6,8 +6,7 @@ React + FastAPI, hub contract v1). It must work both standalone (`finigan-gui`) 
 (`manifest.json`, `FiniganModule`). Sibling app with the same structure: ../Dealer.
 
 ## Rules
-- Keep `hubcontract.py` identical in behaviour to TheInformantGUI's copy, with no finigan imports:
-  it moves into a shared hub-kit package later.
+- Don't edit `hubcontract.py` here: it's a copy of `shared/hubcontract.py` in the Orpheus repo (`scripts/sync-contract.ps1` there updates it).
 - The session token is never optional (create_app needs one; tests use conftest TOKEN/AUTH) and is
   only accepted as the X-Hub-Token header. CORS/framing only for explicit origins (HUB_ORIGIN, --dev).
 - Money is integer hundredths everywhere in Python and the API; negative = money out. `amount_p` /
