@@ -19,7 +19,7 @@ React + FastAPI, hub contract v1). It must work both standalone (`finigan-gui`) 
   is pro rata in `splits.expand`, which `analytics.ledger()` applies. A split row is `manual`.
 - Exchange rates only via `fx.rates` (cached). Tests never fetch them (conftest patches
   `fx.frankfurter`).
-- Bank connections: secrets stay in `connections.secrets`, never in API responses, errors or logs
+- Bank connections: secrets are saved only through `vault.py` (encrypted in `secrets.dpapi.json`), never in the database, API responses, errors or logs
   (`sync.public` reports only which are set). Read-only scopes only; never add payments. Tests use
   httpx.MockTransport, never the real Monzo/Akahu APIs. Monzo's callback listener (port 47618) is
   the only thing outside HubGuard: it accepts one request with the random `state`, and only while a
