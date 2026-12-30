@@ -113,8 +113,12 @@ You can also do it from the Claude Code chat window: ask Claude to read the PDF 
 
 ## Bank connections
 
-Accounts & import → Bank connections. Read-only. Tokens are kept in Finigan's database on this
-computer and never returned by the API.
+Accounts & import → Bank connections. Read-only. Keys and tokens are never returned by the API. They
+are encrypted with Windows DPAPI in `secrets.dpapi.json` in the data folder, not in the database, so
+only your Windows login on this PC can read the file (programs running as you still can). On another
+PC, after restoring a backup made elsewhere, or if the file is damaged, the connection says
+"Reconnect needed": enter both keys again in its Settings. Logins saved in plain text by an older
+version are encrypted and purged from the database on start.
 
 | Connection | Covers | What you need |
 |---|---|---|

@@ -162,6 +162,16 @@ export function App({ initialView }: { navigate?: (appId: string, path: string) 
       </nav>
       <main className="fin-main">
         {error && <div className="fin-banner fin-banner-error">Can't reach the Finigan backend: {error}</div>}
+        {status?.old_backups_notice && (
+          <div className="fin-banner">
+            <strong>Older backups still hold your old bank logins in plain text.</strong> Finigan now keeps them encrypted, but copies made
+            before this can still be read. Replace them: create new Akahu tokens at my.akahu.nz, give your Monzo client a new secret (or make a new
+            client) at developers.monzo.com, reconnect here under Accounts &amp; import, then delete the old backups.{" "}
+            <button className="fin-link" onClick={() => api.dismissOldBackupsNotice().then(refresh)}>
+              I've read this
+            </button>
+          </div>
+        )}
         {status?.demo && (
           <div className="fin-banner fin-banner-demo">
             <strong>Demo data.</strong> These accounts and transactions are made up.{" "}

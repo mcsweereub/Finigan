@@ -6,6 +6,7 @@ export interface Group {
 }
 
 export interface Status {
+  old_backups_notice: boolean;
   home_currency: string;
   accounts: number;
   transactions: number;
@@ -141,6 +142,7 @@ export interface Connection {
   last_error: string | null;
   configured: Record<string, boolean>;
   logged_in: boolean;
+  needs_reconnect: boolean;
   accounts: RemoteAccount[];
   job: { status: "idle" | "running" | "done" | "failed"; step?: string; added?: number; fetched?: number; error?: string };
 }

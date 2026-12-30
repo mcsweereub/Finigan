@@ -1,7 +1,8 @@
 """Connections: store their secrets, fetch into the cache (remote_accounts / remote_tx), import the
 linked accounts, run Monzo's login, and sync on a timer.
 
-Secrets live in the connections table of the local database and are never returned by the API.
+Secrets are encrypted in this PC's secrets file (vault.py), named by a random `secret_ref` on the
+connection, and are never returned by the API. All of one connection's keys and tokens are one item.
 """
 
 from __future__ import annotations
@@ -9,7 +10,9 @@ from __future__ import annotations
 import hashlib
 import html
 import json
+import logging
 import secrets
+import sqlite3
 import threading
 import time
 from datetime import date, timedelta
@@ -19,24 +22,143 @@ from urllib.parse import parse_qs, urlparse
 
 import httpx
 
+from .. import vault
 from ..importers import ImportError_, Row, Statement
 from ..ingest import store_statement
 from ..store import Store, now
-from . import BankError, NeedsApproval, RemoteAccount, RemoteTx, akahu, monzo
+from . import BankError, NeedsApproval, NeedsReconnect, RemoteAccount, RemoteTx, akahu, monzo
 
 PROVIDERS = ("monzo", "akahu")
 
 
 # -- connections ------------------------------------------------------------------------------
-def _secrets(store: Store, conn_id: int) -> dict[str, Any]:
-    c = store.one("SELECT secrets FROM connections WHERE id = ?", (conn_id,))
+FIELDS = {"monzo": ("client_id", "client_secret"), "akahu": ("app_token", "user_token")}
+RECONNECT = ("This PC can't read the saved login for this connection (a different PC or Windows login, "
+             "or a damaged file). Enter both keys again in its Settings to reconnect.")
+# Extra rows in the settings table (not user settings).
+NOTICE = "old_backups_notice"      # plain-text secrets were found: tell the owner until dismissed
+PURGE = "secrets_purge_pending"    # their old bytes may still be in the database files
+log = logging.getLogger(__name__)
+
+
+def _read(row: dict[str, Any]) -> dict[str, Any] | None:
+    """A connection row's secrets. None: something is saved but it can't be read here."""
+    if (row["secrets"] or "{}") != "{}":
+        return None  # plain text that couldn't be moved: never used
+    if not row["secret_ref"]:
+        return {}
+    try:
+        s = json.loads(vault.get(row["secret_ref"]) or "null")
+    except ValueError:
+        return None
+    return s if isinstance(s, dict) else None
+
+
+def _row(store: Store, conn_id: int) -> dict[str, Any]:
+    c = store.one("SELECT provider, secrets, secret_ref FROM connections WHERE id = ?", (conn_id,))
     if not c:
         raise KeyError(conn_id)
-    return json.loads(c["secrets"] or "{}")
+    return c
+
+
+def _secrets(store: Store, conn_id: int) -> dict[str, Any]:
+    s = _read(_row(store, conn_id))
+    if s is None:
+        raise NeedsReconnect(RECONNECT)
+    return s
+
+
+def _put(ref: str, s: dict[str, Any]) -> None:
+    try:
+        vault.put(ref, json.dumps(s))
+    except OSError as e:
+        raise BankError(f"Couldn't save the login securely ({type(e).__name__}); try again.") from e
 
 
 def _save_secrets(store: Store, conn_id: int, s: dict[str, Any]) -> None:
-    store.x("UPDATE connections SET secrets = ? WHERE id = ?", (json.dumps(s), conn_id))
+    """Replace a connection's secrets."""
+    with store.lock:
+        row = _row(store, conn_id)
+        ref = row["secret_ref"] or secrets.token_hex(16)
+        _put(ref, s)
+        plain = (row["secrets"] or "{}") != "{}"
+        if plain:
+            _flag(store, NOTICE)
+            _flag(store, PURGE)
+        store.x("UPDATE connections SET secrets = '{}', secret_ref = ? WHERE id = ?", (ref, conn_id))
+        if plain:
+            _purge(store)
+
+
+def _save_changes(store: Store, conn_id: int, before: dict[str, Any], after: dict[str, Any]) -> None:
+    """Save what a bank client changed (new tokens), on top of what's stored now: the connection may
+    have been edited or removed while it was working."""
+    changed = {k: v for k, v in after.items() if before.get(k) != v}
+    if not changed:
+        return
+    with store.lock:
+        try:
+            current = _secrets(store, conn_id)
+        except (KeyError, NeedsReconnect):
+            return  # removed, or unreadable: never save over that
+        _save_secrets(store, conn_id, {**current, **changed})
+
+
+def _flag(store: Store, key: str) -> None:
+    store.x("INSERT OR IGNORE INTO settings(key, value) VALUES (?, '1')", (key,))
+
+
+def _flagged(store: Store, key: str) -> bool:
+    return store.one("SELECT 1 AS y FROM settings WHERE key = ?", (key,)) is not None
+
+
+def old_backups_notice(store: Store) -> bool:
+    return _flagged(store, NOTICE)
+
+
+def dismiss_old_backups_notice(store: Store) -> None:
+    store.x("DELETE FROM settings WHERE key = ?", (NOTICE,))
+
+
+def _purge(store: Store) -> None:
+    """Remove old bytes from the database file and its write-ahead log. If another program has the
+    database open this can't finish, so the flag stays and the next start tries again."""
+    with store.lock:
+        try:
+            store.db.execute("VACUUM")
+            busy = store.db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
+        except sqlite3.Error as e:
+            log.warning("couldn't purge old secrets yet (%s)", type(e).__name__)
+            return
+        if not busy:
+            store.x("DELETE FROM settings WHERE key = ?", (PURGE,))
+
+
+def migrate_plaintext(store: Store) -> None:
+    """Move secrets an older version left in the database into the secrets file (run on start). The
+    column is cleared only after the encrypted copy has been read back."""
+    with store.lock:
+        for c in store.q("SELECT id, secrets, secret_ref FROM connections WHERE secrets NOT IN ('', '{}')"):
+            try:
+                plain = {k: v for k, v in json.loads(c["secrets"]).items() if v}
+                ref = c["secret_ref"]
+                stored = vault.get(ref) if ref else None
+                if stored is None:
+                    ref = secrets.token_hex(16)  # leave an unreadable item alone
+                if plain:
+                    value = {**json.loads(stored or "{}"), **plain}
+                    _put(ref, value)
+                    if vault.get(ref) != json.dumps(value):
+                        raise BankError("the encrypted copy didn't read back")
+                    _flag(store, NOTICE)
+                    _flag(store, PURGE)
+                store.x("UPDATE connections SET secrets = '{}', secret_ref = ? WHERE id = ?",
+                        (ref if plain or stored is not None else None, c["id"]))
+            except (AttributeError, TypeError, ValueError, BankError) as e:
+                # Only the type: the message of a parse error could quote the secret.
+                log.warning("connection %s: secrets not encrypted yet (%s)", c["id"], type(e).__name__)
+        if _flagged(store, PURGE):
+            _purge(store)
 
 
 def _status(store: Store, conn_id: int, status: str, error: str | None = None, synced: bool = False) -> None:
@@ -51,9 +173,11 @@ def public(store: Store) -> list[dict[str, Any]]:
     """Connections for the UI: which secrets are set (never their values), plus the cached accounts."""
     out = []
     for c in store.q("SELECT * FROM connections ORDER BY id"):
-        s = json.loads(c.pop("secrets") or "{}")
-        c["configured"] = {k: bool(s.get(k)) for k in
-                           (("client_id", "client_secret") if c["provider"] == "monzo" else ("app_token", "user_token"))}
+        s = _read(c)
+        del c["secrets"], c["secret_ref"]
+        c["needs_reconnect"] = s is None
+        s = s or {}
+        c["configured"] = {k: bool(s.get(k)) for k in FIELDS[c["provider"]]}
         c["logged_in"] = bool(s.get("access_token")) if c["provider"] == "monzo" else all(c["configured"].values())
         c["accounts"] = store.q(
             "SELECT r.remote_id, r.name, r.institution, r.kind, r.currency, r.balance, r.balance_at, r.account_id, "
@@ -70,15 +194,40 @@ def public(store: Store) -> list[dict[str, Any]]:
 def create(store: Store, provider: str, name: str, values: dict[str, str]) -> int:
     if provider not in PROVIDERS:
         raise BankError("unknown provider")
-    return store.x("INSERT INTO connections(provider, name, secrets, created_at) VALUES (?,?,?,?)",
-                   (provider, name, json.dumps({k: v for k, v in values.items() if v}), now()))
+    values = {k: v for k, v in values.items() if v}
+    ref = secrets.token_hex(16) if values else None
+    if ref:
+        _put(ref, values)  # first, so a failure leaves no half-made connection
+    return store.x("INSERT INTO connections(provider, name, secret_ref, created_at) VALUES (?,?,?,?)",
+                   (provider, name, ref, now()))
 
 
 def update_secrets(store: Store, conn_id: int, values: dict[str, str]) -> None:
-    """Set the non-empty values (an empty field keeps what's stored)."""
-    s = _secrets(store, conn_id)
-    s.update({k: v for k, v in values.items() if v})
-    _save_secrets(store, conn_id, s)
+    """Set the non-empty values (an empty field keeps what's stored). If what's stored can't be read,
+    it is only replaced once all the keys are entered again."""
+    values = {k: v for k, v in values.items() if v}
+    if not values:
+        return
+    with store.lock:
+        row = _row(store, conn_id)
+        current = _read(row)
+        if current is None:
+            if not all(values.get(k) for k in FIELDS[row["provider"]]):
+                raise NeedsReconnect(RECONNECT)
+            current = {}
+        _save_secrets(store, conn_id, {**current, **values})
+
+
+def delete(store: Store, conn_id: int) -> None:
+    """Forget a connection: its secrets, and (by cascade) its cache."""
+    with store.lock:
+        ref = _row(store, conn_id)["secret_ref"]
+        if ref:
+            try:
+                vault.delete(ref)
+            except OSError as e:
+                raise BankError(f"Couldn't delete the saved login ({type(e).__name__}); try again.") from e
+        store.x("DELETE FROM connections WHERE id = ?", (conn_id,))
 
 
 def client(store: Store, conn_id: int, http: httpx.Client | None = None):
@@ -116,6 +265,7 @@ def _save_tx(store: Store, conn_id: int, txs: list[RemoteTx]) -> int:
 def fetch(store: Store, conn_id: int, *, full: bool = False, http: httpx.Client | None = None) -> dict[str, Any]:
     """Fetch accounts and recent transactions into the cache. Returns counts."""
     cl = client(store, conn_id, http)
+    before = dict(cl.s)
     provider = "monzo" if isinstance(cl, monzo.MonzoClient) else "akahu"
     try:
         if provider == "akahu":
@@ -138,7 +288,7 @@ def fetch(store: Store, conn_id: int, *, full: bool = False, http: httpx.Client 
             fetched += len(txs)
             _save_tx(store, conn_id, txs)
     finally:
-        _save_secrets(store, conn_id, cl.s)  # Monzo may have refreshed its tokens
+        _save_changes(store, conn_id, before, cl.s)  # Monzo may have refreshed its tokens
     return {"accounts": len(accounts), "fetched": fetched}
 
 
@@ -212,6 +362,8 @@ def sync(store: Store, conn_id: int, *, full: bool = False, http: httpx.Client |
     try:
         got = fetch(store, conn_id, full=full, http=http)
         res = import_linked(store, conn_id)
+    except NeedsReconnect:
+        raise  # not stored as a status: it clears by itself if the login becomes readable again
     except NeedsApproval as e:
         _status(store, conn_id, "waiting", str(e))
         raise
@@ -288,8 +440,9 @@ class MonzoLogin:
                 code = (q.get("code") or [""])[0]
                 try:
                     cl = client(login.store, conn_id, login.http)
+                    before = dict(cl.s)
                     cl.exchange(code)
-                    _save_secrets(login.store, conn_id, cl.s)
+                    _save_changes(login.store, conn_id, before, cl.s)
                 except (BankError, httpx.HTTPError) as e:
                     _status(login.store, conn_id, "error", str(e))
                     self._page(400, "Monzo login failed: " + html.escape(str(e)))
@@ -391,7 +544,9 @@ class BankJobs:
                 if hours <= 0:
                     continue
                 cutoff = time.time() - hours * 3600
-                for c in self.store.q("SELECT id, last_sync FROM connections WHERE status = 'ok'"):
+                for c in self.store.q("SELECT * FROM connections WHERE status = 'ok'"):
+                    if _read(c) is None:
+                        continue  # waiting for the user to reconnect
                     last = c["last_sync"]
                     from datetime import datetime
                     if not last or datetime.fromisoformat(last).timestamp() < cutoff:

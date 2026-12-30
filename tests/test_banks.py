@@ -147,7 +147,7 @@ def test_monzo_approval_full_history_and_pots(store):
     bal = {a["id"]: a["balance_p"] for a in store.accounts()}
     assert bal[main] == 50000 and bal[pots] == 20000
     # a later sync asks for recent rows only, and refreshes an expired token
-    s = json.loads(store.one("SELECT secrets FROM connections")["secrets"])
+    s = sync._secrets(store, cid)
     s["expires_at"] = int(time.time()) - 1
     sync._save_secrets(store, cid, s)
     sync.sync(store, cid, http=http)

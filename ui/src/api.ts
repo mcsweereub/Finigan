@@ -82,6 +82,7 @@ export function createApi(base: string, token?: string) {
     editConnection: (id: number, body: { name?: string; values?: Record<string, string> }) =>
       call<{ ok: boolean }>("PUT", `/api/connections/${id}`, body),
     deleteConnection: (id: number) => call<{ ok: boolean }>("DELETE", `/api/connections/${id}`),
+    dismissOldBackupsNotice: () => call<{ ok: boolean }>("DELETE", "/api/notices/old-backups"),
     monzoLogin: (id: number) => call<{ url: string }>("POST", `/api/connections/${id}/login`),
     syncConnection: (id: number, full = false) => call<{ job: Connection["job"] }>("POST", `/api/connections/${id}/sync`, { full }),
     linkAccount: (id: number, body: { remote_id: string; account_id?: number | null; create?: boolean; import_from?: string | null; hidden?: boolean }) =>
