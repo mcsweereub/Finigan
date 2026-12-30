@@ -153,7 +153,8 @@ CREATE TABLE IF NOT EXISTS connections (
   id INTEGER PRIMARY KEY,
   provider TEXT NOT NULL,             -- monzo | akahu
   name TEXT NOT NULL,
-  secrets TEXT NOT NULL DEFAULT '{}', -- JSON; never returned by the API
+  secrets TEXT NOT NULL DEFAULT '{}', -- old plain-text column: emptied on start, see banks/sync.py
+  secret_ref TEXT,                    -- random name of the login in secrets.dpapi.json (vault.py)
   status TEXT NOT NULL DEFAULT 'new', -- new | waiting | ok | error
   last_sync TEXT,
   last_error TEXT,
@@ -218,6 +219,7 @@ MIGRATIONS = [
     ("transactions", "currency", "TEXT"),
     ("transactions", "fx_rate", "REAL"),
     ("transactions", "orig_balance", "INTEGER"),
+    ("connections", "secret_ref", "TEXT"),
 ]
 
 
@@ -233,6 +235,7 @@ class Store:
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA foreign_keys = ON")
         self.db.execute("PRAGMA journal_mode = WAL")
+        self.db.execute("PRAGMA secure_delete = ON")  # deleted rows are zeroed, not left on disk
         self._migrate()
         self.db.executescript(SCHEMA)
         self._seed_categories()

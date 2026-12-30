@@ -56,7 +56,7 @@ export function BankConnections({ shell, accounts, onChanged }: { shell: Shell; 
       </header>
       <p className="fin-muted fin-small">
         Sync transactions straight from the bank instead of downloading statements: Monzo directly, Kiwibank, Wise and other New Zealand banks through
-        Akahu. Read-only; tokens stay in Finigan's database on this computer.
+        Akahu. Read-only; keys and tokens are stored encrypted on this computer, for your Windows login only.
       </p>
       <ErrorNote error={error} />
       {note && (
@@ -115,23 +115,29 @@ function ConnectionCard({
     <div className="fin-conn">
       <div className="fin-row">
         <h3>{c.name}</h3>
-        <span className={`fin-badge fin-conn-${c.status}`}>{STATUS[c.status]}</span>
+        <span className={`fin-badge fin-conn-${c.needs_reconnect ? "error" : c.status}`}>{c.needs_reconnect ? "Reconnect needed" : STATUS[c.status]}</span>
         {c.last_sync && <span className="fin-muted fin-small">synced {relDays(daysAgo(c.last_sync))}</span>}
         <span className="fin-push" />
-        {c.provider === "monzo" && (
+        {c.provider === "monzo" && !c.needs_reconnect && (
           <button onClick={login} disabled={running} className={c.logged_in ? "" : "fin-primary"}>
             {c.logged_in ? "Log in again" : "Log in to Monzo"}
           </button>
         )}
-        {(c.provider === "akahu" || c.logged_in) && (
+        {!c.needs_reconnect && (c.provider === "akahu" || c.logged_in) && (
           <button onClick={() => api.syncConnection(c.id).then(onChanged, onError)} disabled={running} className={c.accounts.length ? "" : "fin-primary"}>
             {running ? (c.job.step === "syncing" ? "Syncing…" : "Waiting…") : "Sync now"}
           </button>
         )}
-        <button className="fin-quiet" onClick={() => setEditing(!editing)}>
+        <button className={c.needs_reconnect ? "fin-primary" : "fin-quiet"} onClick={() => setEditing(!editing)}>
           Settings
         </button>
       </div>
+      {c.needs_reconnect && (
+        <div className="fin-banner fin-banner-error">
+          This computer can't read the saved login (a different PC or Windows login, or a damaged file). Open Settings and enter both keys again
+          {c.provider === "monzo" ? ", then log in to Monzo" : ""}. Your imported transactions are safe.
+        </div>
+      )}
       {c.status === "login" && loginUrl && (
         <p className="fin-small">
           Monzo's login opened in your browser (or{" "}
@@ -144,8 +150,8 @@ function ConnectionCard({
       {(c.status === "waiting" || (running && c.job.step?.startsWith("waiting"))) && (
         <div className="fin-banner">Open the Monzo app and approve Finigan's access. Your full history is fetched the moment you do.</div>
       )}
-      {c.last_error && c.status !== "waiting" && <div className="fin-banner fin-banner-error">{c.last_error}</div>}
-      {c.job.status === "failed" && c.job.error !== c.last_error && <div className="fin-banner fin-banner-error">{c.job.error}</div>}
+      {!c.needs_reconnect && c.last_error && c.status !== "waiting" && <div className="fin-banner fin-banner-error">{c.last_error}</div>}
+      {!c.needs_reconnect && c.job.status === "failed" && c.job.error !== c.last_error && <div className="fin-banner fin-banner-error">{c.job.error}</div>}
       {c.job.status === "done" && (
         <p className="fin-small fin-muted">
           Last sync: {c.job.fetched ?? 0} fetched, {c.job.added ?? 0} new.
@@ -276,9 +282,10 @@ function ConnectionForm({
   const [err, setErr] = useState<string | null>(null);
   const save = () => {
     const vals = Object.fromEntries(Object.entries(values).filter(([, v]) => v.trim()));
-    if (!existing && spec.fields.some(([k]) => !vals[k])) return setErr("Fill in both fields.");
+    const fresh = !existing || existing.needs_reconnect;
+    if (fresh && spec.fields.some(([k]) => !vals[k])) return setErr("Fill in both fields.");
     (existing ? api.editConnection(existing.id, { name, values: vals }) : api.addConnection(provider, name, vals)).then(
-      () => onDone(existing ? "Saved." : provider === "monzo" ? "Saved. Now press Log in to Monzo." : "Saved. Now press Sync now."),
+      () => onDone(!fresh ? "Saved." : provider === "monzo" ? "Saved. Now press Log in to Monzo." : "Saved. Now press Sync now."),
       (e) => setErr(String(e.message)),
     );
   };

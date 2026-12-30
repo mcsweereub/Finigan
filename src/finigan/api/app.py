@@ -11,7 +11,9 @@ from importlib.metadata import version
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -233,6 +235,7 @@ def create_app(store: Store, *, token: str, origins: list[str] | None = None, do
         if s["auto_categorise_llm"] and s["llm_backend"] != "off" and llm.pending_merchants(store):
             jobs.start()
 
+    banks.migrate_plaintext(store)
     bank_jobs = banks.BankJobs(store, after_import=after_sync, http=bank_http)
 
     @asynccontextmanager
@@ -263,6 +266,7 @@ def create_app(store: Store, *, token: str, origins: list[str] | None = None, do
         )
         return {
             "app": APP_ID,
+            "old_backups_notice": banks.old_backups_notice(store),
             "home_currency": s["home_currency"],
             "accounts": len(store.accounts()),
             "transactions": (store.one("SELECT COUNT(*) AS n FROM transactions") or {}).get("n", 0),
@@ -402,6 +406,13 @@ def create_app(store: Store, *, token: str, origins: list[str] | None = None, do
             pdf_jobs.state = {"status": "idle"}
         return {"job": pdf_jobs.state}
 
+    @app.exception_handler(RequestValidationError)
+    async def invalid(request: Request, exc: RequestValidationError):
+        if request.url.path.startswith("/api/connections"):  # don't echo keys back
+            errors = [{k: e[k] for k in ("type", "loc", "msg") if k in e} for e in exc.errors()]
+            exc = RequestValidationError(errors)
+        return await request_validation_exception_handler(request, exc)
+
     # -- bank connections --------------------------------------------------------------------
     def _conn(cid: int) -> None:
         if not store.one("SELECT id FROM connections WHERE id = ?", (cid,)):
@@ -417,21 +428,35 @@ def create_app(store: Store, *, token: str, origins: list[str] | None = None, do
 
     @app.post("/api/connections")
     def add_connection(body: ConnectionIn) -> dict[str, Any]:
-        return {"id": banks.create(store, body.provider, body.name, dict(body.values))}
+        try:
+            return {"id": banks.create(store, body.provider, body.name, dict(body.values))}
+        except BankError as e:
+            raise HTTPException(409, str(e)) from e
 
     @app.put("/api/connections/{cid}")
     def edit_connection(cid: int, body: ConnectionPatch) -> dict[str, Any]:
         _conn(cid)
+        try:
+            banks.update_secrets(store, cid, dict(body.values))
+        except BankError as e:
+            raise HTTPException(409, str(e)) from e
         if body.name:
             store.x("UPDATE connections SET name = ? WHERE id = ?", (body.name, cid))
-        banks.update_secrets(store, cid, dict(body.values))
         return {"ok": True}
 
     @app.delete("/api/connections/{cid}")
     def delete_connection(cid: int) -> dict[str, Any]:
         """Forgets the connection, its tokens and its cache; imported transactions stay."""
         _conn(cid)
-        store.x("DELETE FROM connections WHERE id = ?", (cid,))
+        try:
+            banks.delete(store, cid)
+        except BankError as e:
+            raise HTTPException(409, str(e)) from e
+        return {"ok": True}
+
+    @app.delete("/api/notices/old-backups")
+    def dismiss_old_backups() -> dict[str, Any]:
+        banks.dismiss_old_backups_notice(store)
         return {"ok": True}
 
     @app.post("/api/connections/{cid}/login")

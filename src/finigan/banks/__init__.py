@@ -18,6 +18,10 @@ class BankError(RuntimeError):
     """A connection problem; the message is safe to show (never contains a token)."""
 
 
+class NeedsReconnect(BankError):
+    """The saved login can't be read on this PC: the user has to enter the keys again."""
+
+
 class NeedsApproval(BankError):
     """Monzo: the login worked but access hasn't been approved in the app yet."""
 
