@@ -29,6 +29,13 @@ dev = [
     "ruff>=0.17.6",
 ]
 
+[tool.uv]
+# Supply-chain protection: ignore package releases less than 7 days old when resolving, so a malicious
+# release has time to be spotted and pulled. Bypass for an urgent fix: see README "Dependency cool-off".
+exclude-newer = "7 days"
+# Relative values need uv 0.9.17; 0.11.8 changed how they're written to uv.lock.
+required-version = ">=0.11.14"
+
 [tool.ruff]
 line-length = 110
 target-version = "py312"
