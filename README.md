@@ -58,11 +58,12 @@ manifest.json     hub contract: how to start the backend and where the module / 
 
 ## Run
 
-You need [uv](https://docs.astral.sh/uv/) and Node.js 20+.
+You need [uv](https://docs.astral.sh/uv/) 0.11.14+, Node.js 20+ and npm 11.10+ (older npm installs from
+the lock file but ignores the cool-off below; check with `npm --version`).
 
 ```powershell
-uv sync
-cd ui; npm install; npm run build; cd ..
+uv sync --locked                     # exactly what uv.lock says
+cd ui; npm ci; npm run build; cd ..  # exactly what package-lock.json says
 copy .env.example .env               # optional: everything in it is optional
 uv run finigan-gui                   # the desktop app
 ```
@@ -79,6 +80,30 @@ cd ui; npm run dev                   # then open that link (http://localhost:517
 Import from the command line: `uv run finigan-import --account "Current account" statement.csv`.
 
 Tests: `uv run pytest`. Lint: `uv run ruff check src tests`.
+
+## Dependency cool-off
+
+A new package release isn't picked up until it has been public for 7 days, so that a malicious one has
+time to be noticed and pulled (`exclude-newer` in `pyproject.toml`, `min-release-age` in `ui/.npmrc`).
+It applies when versions are chosen (adding or upgrading). `uv sync --locked` and `npm ci` install what
+the lock files already say.
+
+**Urgent security fix that's less than 7 days old.** First check the advisory names that exact version
+and that it comes from the real project. Then skip the wait for that one update and review the lock
+file diff before committing.
+
+- **Python** (`NAME` is the package): add this line under `[tool.uv]` in `pyproject.toml`
+
+  ```toml
+  exclude-newer-package = { NAME = false }
+  ```
+
+  then run `uv lock --upgrade-package NAME` and `uv sync --locked`. Commit both files. Remove the line
+  (and run `uv lock`) once the release is more than 7 days old; removing it sooner can move the package
+  back to an older version. Don't pass the override only on the command line: the next `uv run` drops it.
+- **UI**, in `ui/`: `npm install NAME@VERSION --min-release-age=0` for a package listed in
+  `package.json`, or `npm update NAME --min-release-age=0` for one that's only a dependency of another.
+  Any other new versions that command pulls in skip the wait too, so read the `package-lock.json` diff.
 
 ## Importing statements
 
